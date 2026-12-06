@@ -2,7 +2,7 @@
 //
 // Makes the game's 320x200 picture larger for the window, in one of the
 // looks a player can pick in Mentat's options: crisp pixels, soft pixels,
-// rounded-off edges, scanlines or an old colour monitor. The result is a
+// rounded-off edges, scanlines or an old colour monitor with its glow. The result is a
 // picture a whole number of times larger, which the window then scales
 // smoothly to its size; that last step is small, so the look survives it.
 #pragma once
@@ -48,6 +48,9 @@ private:
     // stripe of the colour itself, and behind the other two stripes.
     int beamRows_ = 0;
     std::vector<std::array<std::uint8_t, 256>> beam_;
+    // The CRT's glow, red, green and blue, a value for each game pixel.
+    std::array<std::vector<int>, 3> glow_;
+    std::vector<int> spreadRow_;
 };
 
 } // namespace mentat

@@ -125,12 +125,20 @@ MTT_TEST("screen filter: sizes, crisp pixels, rounded edges and dark scanlines")
     MTT_CHECK(f.width() == 4 && f.height() == 8);
     MTT_CHECK(at(0, 0) == 0xFFFFFFFFu && (at(0, 1) & 0xFF) < 0x80);
 
-    // The CRT's beam is brightest in the middle of a row, dark between rows.
-    f.apply(ScreenLook::Crt, in.data(), 4, 4, 3, 5);
-    MTT_CHECK(f.width() == 12 && f.height() == 20);
-    const std::uint32_t middle = at(1, 17) >> 8 & 0xFF; // green, in the green stripe
-    const std::uint32_t edge = at(1, 15) >> 8 & 0xFF;
-    MTT_CHECK(middle > 200 && edge < middle);
-    MTT_CHECK((at(10, 2) & 0xFFFFFF) == 0);
+    // The CRT's beam is brightest in the middle of a row, dark between rows;
+    // its glow reaches a little way into the black beside a grey patch, and
+    // no further.
+    std::vector<std::uint32_t> patch(16 * 4, 0);
+    for (int y = 0; y < 4; ++y) {
+        patch[static_cast<std::size_t>(y * 16)] = patch[static_cast<std::size_t>(y * 16 + 1)] = 0x808080u;
+    }
+    f.apply(ScreenLook::Crt, patch.data(), 16, 4, 3, 5);
+    MTT_CHECK(f.width() == 48 && f.height() == 20);
+    const std::uint32_t middle = at(1, 7) >> 8 & 0xFF; // green, in the green stripe
+    const std::uint32_t edge = at(1, 5) >> 8 & 0xFF;
+    MTT_CHECK(middle > 128 && edge < middle);
+    const std::uint32_t near = at(10, 7) >> 8 & 0xFF; // in the black, a game pixel away
+    MTT_CHECK(near > 0 && near < middle / 2);
+    MTT_CHECK((at(47, 7) & 0xFFFFFF) == 0);
     MTT_CHECK(ScreenFilter::factorDown(ScreenLook::Crt, 1) == 3 && ScreenFilter::factorAcross(ScreenLook::Soft, 6) == 1);
 }

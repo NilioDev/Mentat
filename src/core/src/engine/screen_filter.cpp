@@ -9,12 +9,27 @@ namespace mentat {
 namespace {
 
 constexpr int kMaxFactor = 8;
+// The CRT look costs the most a pixel; past this the window's smooth scaling
+// makes it larger, which keeps a 4K screen within a frame's time.
+constexpr int kMaxCrtFactor = 6;
 
 constexpr std::uint32_t kOpaque = 0xFF000000u;
 
 // How much of a colour the CRT's mask lets through in the stripes of the
 // other two colours.
 constexpr double kBehindMask = 200.0 / 256.0;
+
+// A sum of two colour values, up to 255 each, held to 255.
+constexpr auto kFull = [] {
+    std::array<std::uint32_t, 512> full{};
+    for (std::uint32_t v = 0; v < full.size(); ++v) {
+        full[v] = v < 255 ? v : 255;
+    }
+    return full;
+}();
+
+// How strong the CRT's glow is, in 256ths of the colour that glows.
+constexpr int kGlow = 120;
 
 std::uint32_t red(std::uint32_t c) {
     return (c >> 16) & 0xFF;
@@ -74,6 +89,32 @@ void doubled(const std::uint32_t* in, int w, int h, std::uint32_t* out) {
     }
 }
 
+// Spreads a plane of values over its neighbours: each becomes the average of
+// the `reach` values on either side of it and itself, along rows (`step` 1)
+// or columns (`step` the row's length); past the edges the edge repeats.
+void spread(std::vector<int>& plane, std::vector<int>& scratch, int w, int h, bool alongRows, int reach) {
+    const int lines = alongRows ? h : w;
+    const int length = alongRows ? w : h;
+    const int step = alongRows ? 1 : w;
+    const int span = 2 * reach + 1;
+    scratch.resize(static_cast<std::size_t>(length));
+    for (int l = 0; l < lines; ++l) {
+        int* first = plane.data() + (alongRows ? static_cast<std::ptrdiff_t>(l) * w : l);
+        const auto at = [&](int i) { return first[static_cast<std::ptrdiff_t>(std::clamp(i, 0, length - 1)) * step]; };
+        int sum = 0;
+        for (int i = -reach; i <= reach; ++i) {
+            sum += at(i);
+        }
+        for (int i = 0; i < length; ++i) {
+            scratch[static_cast<std::size_t>(i)] = sum / span;
+            sum += at(i + reach + 1) - at(i - reach);
+        }
+        for (int i = 0; i < length; ++i) {
+            first[static_cast<std::ptrdiff_t>(i) * step] = scratch[static_cast<std::size_t>(i)];
+        }
+    }
+}
+
 } // namespace
 
 int ScreenFilter::factorAcross(ScreenLook look, int across) {
@@ -81,7 +122,7 @@ int ScreenFilter::factorAcross(ScreenLook look, int across) {
     switch (look) {
     case ScreenLook::Soft: return 1;
     case ScreenLook::SmoothEdges: return 4;
-    case ScreenLook::Crt: return std::max(across, 2);
+    case ScreenLook::Crt: return std::clamp(across, 2, kMaxCrtFactor);
     case ScreenLook::Sharp:
     case ScreenLook::Scanlines: break;
     }
@@ -94,7 +135,7 @@ int ScreenFilter::factorDown(ScreenLook look, int down) {
     case ScreenLook::Soft: return 1;
     case ScreenLook::SmoothEdges: return 4;
     case ScreenLook::Scanlines: return std::max(down, 2);
-    case ScreenLook::Crt: return std::max(down, 3);
+    case ScreenLook::Crt: return std::clamp(down, 3, kMaxCrtFactor);
     case ScreenLook::Sharp: break;
     }
     return down;
@@ -190,6 +231,35 @@ void ScreenFilter::crt(const std::uint32_t* source, int width, int height, int a
         blend[static_cast<std::size_t>(x)] = at < 0 ? 0 : static_cast<int>(std::lround(t * 256));
     }
     const bool mask = across >= 3;
+
+    // The glow: light from the bright parts that spreads a few game pixels
+    // around them in the monitor's glass, over the dark lines and the mask.
+    // Brightness counts squared, so that bright colours glow and dim ones
+    // hardly do; spreading twice over 3 pixels each way makes it fall off
+    // softly. It is kept in 256ths.
+    const auto size = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    for (int c = 0; c < 3; ++c) {
+        auto& plane = glow_[static_cast<std::size_t>(c)];
+        plane.resize(size);
+        const int shift = 16 - 8 * c;
+        for (std::size_t i = 0; i < size; ++i) {
+            const int v = static_cast<int>((source[i] >> shift) & 0xFF);
+            plane[i] = v * v / 255 * kGlow;
+        }
+        for (int pass = 0; pass < 2; ++pass) {
+            spread(plane, spreadRow_, width, height, true, 3);
+            spread(plane, spreadRow_, width, height, false, 3);
+        }
+    }
+    std::vector<int> glowFrom(static_cast<std::size_t>(width_));
+    std::vector<int> glowBlend(static_cast<std::size_t>(width_));
+    for (int x = 0; x < width_; ++x) {
+        const double at = std::max(0.0, (x + 0.5) / across - 0.5);
+        glowFrom[static_cast<std::size_t>(x)] = std::min(static_cast<int>(at), width - 1);
+        glowBlend[static_cast<std::size_t>(x)] = static_cast<int>((at - std::floor(at)) * 256);
+    }
+    std::vector<std::uint8_t> glowOut(static_cast<std::size_t>(width_) * 3);
+
     std::vector<std::uint8_t> line(static_cast<std::size_t>(width_) * 3);
     for (int y = 0; y < height; ++y) {
         const std::uint32_t* in = source + static_cast<std::ptrdiff_t>(y) * width;
@@ -203,16 +273,41 @@ void ScreenFilter::crt(const std::uint32_t* source, int width, int height, int a
             px[1] = static_cast<std::uint8_t>((green(a) * (256 - t) + green(b) * t) >> 8);
             px[2] = static_cast<std::uint8_t>((blue(a) * (256 - t) + blue(b) * t) >> 8);
         }
+        // The glow along this row, blended between game pixels; the same for
+        // all of the row's beam rows.
+        const int* gr = glow_[0].data() + static_cast<std::ptrdiff_t>(y) * width;
+        const int* gg = glow_[1].data() + static_cast<std::ptrdiff_t>(y) * width;
+        const int* gb = glow_[2].data() + static_cast<std::ptrdiff_t>(y) * width;
+        for (int x = 0; x < width_; ++x) {
+            const int i = glowFrom[static_cast<std::size_t>(x)];
+            const int n = i + 1 < width ? i + 1 : i;
+            const int t = glowBlend[static_cast<std::size_t>(x)];
+            std::uint8_t* g = &glowOut[static_cast<std::size_t>(x) * 3];
+            g[0] = static_cast<std::uint8_t>(std::min(255, (gr[i] * (256 - t) + gr[n] * t) >> 16));
+            g[1] = static_cast<std::uint8_t>(std::min(255, (gg[i] * (256 - t) + gg[n] * t) >> 16));
+            g[2] = static_cast<std::uint8_t>(std::min(255, (gb[i] * (256 - t) + gb[n] * t) >> 16));
+        }
         for (int r = 0; r < down; ++r) {
             const auto& lit = beam_[static_cast<std::size_t>(r) * 2];
             const auto& dim = mask ? beam_[static_cast<std::size_t>(r) * 2 + 1] : lit;
             std::uint32_t* out = pixels_.data() + (static_cast<std::ptrdiff_t>(y) * down + r) * width_;
-            for (int x = 0; x < width_; ++x) {
-                const std::uint8_t* px = &line[static_cast<std::size_t>(x) * 3];
-                const int stripe = x % 3; // red, green or blue
-                out[x] = kOpaque | static_cast<std::uint32_t>((stripe == 0 ? lit : dim)[px[0]]) << 16 |
-                         static_cast<std::uint32_t>((stripe == 1 ? lit : dim)[px[1]]) << 8 |
-                         (stripe == 2 ? lit : dim)[px[2]];
+            const std::uint8_t* px = line.data();
+            const std::uint8_t* glow = glowOut.data();
+            // Three pixels at a time: in the red, green and blue stripe.
+            const auto pixel = [&](const std::array<std::uint8_t, 256>& r0, const std::array<std::uint8_t, 256>& g0,
+                                   const std::array<std::uint8_t, 256>& b0, std::size_t at) {
+                return kOpaque | kFull[std::size_t{r0[px[at]]} + glow[at]] << 16 |
+                       kFull[std::size_t{g0[px[at + 1]]} + glow[at + 1]] << 8 |
+                       kFull[std::size_t{b0[px[at + 2]]} + glow[at + 2]];
+            };
+            int x = 0;
+            for (; x + 3 <= width_; x += 3, px += 9, glow += 9) {
+                out[x] = pixel(lit, dim, dim, 0);
+                out[x + 1] = pixel(dim, lit, dim, 3);
+                out[x + 2] = pixel(dim, dim, lit, 6);
+            }
+            for (int stripe = 0; x < width_; ++x, ++stripe, px += 3, glow += 3) {
+                out[x] = pixel(stripe == 0 ? lit : dim, stripe == 1 ? lit : dim, dim, 0);
             }
         }
     }
