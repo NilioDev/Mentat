@@ -30,6 +30,7 @@
 #include "mentat/engine/platform.hpp"
 #include "mentat/engine/play.hpp"
 #include "mentat/engine/pointer_jump.hpp"
+#include "mentat/engine/screen_filter.hpp"
 #include "mentat/game_files.hpp"
 #include "mentat/version.hpp"
 
@@ -37,6 +38,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -68,6 +70,9 @@ struct App {
     std::unique_ptr<mentat::Fiber> game;
     Uint64 startNs = 0;
     std::vector<Uint32> rgba = std::vector<Uint32>(static_cast<std::size_t>(kScreenW) * kScreenH);
+    mentat::ScreenFilter filter; // the picture made larger in the chosen look
+    int textureW = 0;
+    int textureH = 0;
     mentat::Surface shown; // the screen with the mouse pointer over it
     bool systemCursor = true;
     // The gamepad's pointer: used instead of the mouse's from the moment
@@ -124,6 +129,21 @@ struct App {
         }
     }
 };
+
+// The picture's height on the screen, in game pixels of the width: 240 with
+// the taller pixels of a 4:3 monitor, else 200.
+float pictureHeight(const App& app) {
+    return app.options.tallPixels ? kScreenH * 1.2f : static_cast<float>(kScreenH);
+}
+
+// Everything is drawn in the game's 320x200; the renderer fits that in the
+// window, with the pixels square or 1.2 times taller.
+void setPictureShape(App& app) {
+    const float tall = pictureHeight(app) / kScreenH;
+    SDL_SetRenderLogicalPresentation(app.renderer, kScreenW, static_cast<int>(pictureHeight(app)),
+                                     SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    SDL_SetRenderScale(app.renderer, 1.0f, tall);
+}
 
 std::vector<std::filesystem::path> gameFolders(int argc, char** argv) {
     std::vector<std::filesystem::path> folders;
@@ -457,8 +477,38 @@ void drawScreen(App& app) {
     for (std::size_t i = 0; i < app.rgba.size(); ++i) {
         app.rgba[i] = colours[screen.data()[i]];
     }
-    SDL_UpdateTexture(app.texture, nullptr, app.rgba.data(), kScreenW * 4);
-    SDL_RenderTexture(app.renderer, app.texture, nullptr, nullptr);
+
+    // How many of the window's pixels show one game pixel, across and down:
+    // the crisp look uses whole numbers below that (the smooth scaling up
+    // from there only softens the pixels' borders); the scanlines want the
+    // nearest, so that their rows stay even.
+    const mentat::ScreenLook look = app.options.look;
+    int outW = 0;
+    int outH = 0;
+    SDL_GetCurrentRenderOutputSize(app.renderer, &outW, &outH);
+    const float pictureH = pictureHeight(app);
+    const float fit = std::min(static_cast<float>(outW) / kScreenW, static_cast<float>(outH) / pictureH);
+    const float across = fit;
+    const float down = fit * pictureH / kScreenH;
+    const bool lines = look == mentat::ScreenLook::Scanlines || look == mentat::ScreenLook::Crt;
+    const auto whole = [lines](float v) { return std::max(1, static_cast<int>(lines ? std::round(v) : std::floor(v))); };
+    app.filter.apply(look, app.rgba.data(), kScreenW, kScreenH, whole(across), whole(down));
+    if (app.texture == nullptr || app.textureW != app.filter.width() || app.textureH != app.filter.height()) {
+        if (app.texture != nullptr) {
+            SDL_DestroyTexture(app.texture);
+        }
+        app.textureW = app.filter.width();
+        app.textureH = app.filter.height();
+        app.texture = SDL_CreateTexture(app.renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                        app.textureW, app.textureH);
+        if (app.texture == nullptr) {
+            return;
+        }
+        SDL_SetTextureScaleMode(app.texture, SDL_SCALEMODE_LINEAR);
+    }
+    SDL_UpdateTexture(app.texture, nullptr, app.filter.pixels().data(), app.textureW * 4);
+    const SDL_FRect all{0, 0, kScreenW, kScreenH};
+    SDL_RenderTexture(app.renderer, app.texture, nullptr, &all);
 }
 
 } // namespace
@@ -960,12 +1010,12 @@ void drawFiles(App& app) {
 
 // The largest whole scale at which the game fits in `usable`, leaving room
 // for the desktop's panels and the window's title bar.
-int scaleToFit(const SDL_Rect& usable) {
+int scaleToFit(const SDL_Rect& usable, int pictureH) {
     if (usable.w <= 0 || usable.h <= 0) {
         return 3;
     }
     const int across = usable.w * 9 / 10 / kScreenW;
-    const int down = usable.h * 9 / 10 / kScreenH;
+    const int down = usable.h * 9 / 10 / pictureH;
     return std::max(1, std::min(across, down));
 }
 
@@ -980,7 +1030,7 @@ SDL_Rect usableBounds(SDL_DisplayID display) {
 // Makes the window as large as fits on the screen it is on, and puts it in
 // the middle: on start, and when it moves to another screen or the screen
 // changes. Full screen is left alone.
-void fitWindow(SDL_Window* window) {
+void fitWindow(SDL_Window* window, int pictureH) {
     if ((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0) {
         return;
     }
@@ -988,15 +1038,15 @@ void fitWindow(SDL_Window* window) {
     if (usable.w <= 0) {
         return;
     }
-    const int scale = scaleToFit(usable);
+    const int scale = scaleToFit(usable, pictureH);
     const int w = kScreenW * scale;
-    const int h = kScreenH * scale;
+    const int h = pictureH * scale;
     SDL_SetWindowSize(window, w, h);
     SDL_SetWindowPosition(window, usable.x + (usable.w - w) / 2, usable.y + (usable.h - h) / 2);
 }
 
 // A window that no longer fits on its screen is made to fit again.
-void keepOnScreen(SDL_Window* window) {
+void keepOnScreen(SDL_Window* window, int pictureH) {
     if ((SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)) != 0) {
         return;
     }
@@ -1005,7 +1055,7 @@ void keepOnScreen(SDL_Window* window) {
     int h = 0;
     SDL_GetWindowSize(window, &w, &h);
     if (usable.w > 0 && (w > usable.w || h > usable.h)) {
-        fitWindow(window);
+        fitWindow(window, pictureH);
     }
 }
 
@@ -1049,40 +1099,57 @@ bool windowKey(App& app, const SDL_KeyboardEvent& key) {
 // --- Mentat's options menu (F2, or Start on a gamepad). The game waits
 // while it is open.
 
-enum class MenuKind { Music, Files, Back };
+enum class MenuKind { Music, Look, TallPixels, Files, Back };
 
 struct MenuItem {
     const char* label;
     MenuKind kind;
-    mentat::MusicChoice music; // for the music lines
+    int column; // 0 left, 1 right
+    int row;
+    mentat::MusicChoice music = mentat::MusicChoice::AdLib; // for the music lines
+    mentat::ScreenLook look = mentat::ScreenLook::Sharp;    // for the screen lines
 };
 
+// Music on the left, the screen on the right; up and down move within a
+// column, left and right across.
 constexpr MenuItem kMenuItems[] = {
-    {"AdLib", MenuKind::Music, mentat::MusicChoice::AdLib},
-    {"AdLib Gold", MenuKind::Music, mentat::MusicChoice::AdLibGold},
-    {"Roland MT-32", MenuKind::Music, mentat::MusicChoice::Mt32},
-    {"Mega CD", MenuKind::Music, mentat::MusicChoice::MegaCd},
-    {"Game files...", MenuKind::Files, mentat::MusicChoice::AdLib},
-    {"Back to the game", MenuKind::Back, mentat::MusicChoice::AdLib},
+    {"AdLib", MenuKind::Music, 0, 0, mentat::MusicChoice::AdLib},
+    {"AdLib Gold", MenuKind::Music, 0, 1, mentat::MusicChoice::AdLibGold},
+    {"Roland MT-32", MenuKind::Music, 0, 2, mentat::MusicChoice::Mt32},
+    {"Mega CD", MenuKind::Music, 0, 3, mentat::MusicChoice::MegaCd},
+    {"Game files...", MenuKind::Files, 0, 6},
+    {"Sharp pixels", MenuKind::Look, 1, 0, {}, mentat::ScreenLook::Sharp},
+    {"Soft", MenuKind::Look, 1, 1, {}, mentat::ScreenLook::Soft},
+    {"Smooth edges", MenuKind::Look, 1, 2, {}, mentat::ScreenLook::SmoothEdges},
+    {"Scanlines", MenuKind::Look, 1, 3, {}, mentat::ScreenLook::Scanlines},
+    {"CRT monitor", MenuKind::Look, 1, 4, {}, mentat::ScreenLook::Crt},
+    {"4:3 screen", MenuKind::TallPixels, 1, 5},
+    {"Back to the game", MenuKind::Back, 1, 6},
 };
 constexpr int kMenuCount = static_cast<int>(std::size(kMenuItems));
-constexpr float kMenuLeft = 40;
-constexpr float kMenuTop = 28;
+constexpr float kMenuLeft = 8;
+constexpr float kMenuTop = 8;
 constexpr float kMenuWidth = kScreenW - 2 * kMenuLeft;
-constexpr float kMenuHeight = 162;
-constexpr float kItemTop = kMenuTop + 44;
+constexpr float kMenuHeight = kScreenH - 2 * kMenuTop;
+constexpr float kColumnWidth = (kMenuWidth - 8) / 2;
+constexpr float kItemTop = kMenuTop + 40;
 constexpr float kItemHeight = 13;
 
+float menuItemX(int item) {
+    return kMenuLeft + 4 + static_cast<float>(kMenuItems[item].column) * kColumnWidth;
+}
+
 float menuItemY(int item) {
-    // A gap after the music.
-    return kItemTop + static_cast<float>(item) * kItemHeight +
-           (kMenuItems[item].kind == MenuKind::Music ? 0.0f : 8.0f);
+    // A gap before the 4:3 line, and before the last row.
+    const int row = kMenuItems[item].row;
+    return kItemTop + static_cast<float>(row) * kItemHeight + (row >= 5 ? 4.0f : 0.0f) + (row >= 6 ? 6.0f : 0.0f);
 }
 
 int menuItemAt(float x, float y) {
     for (int i = 0; i < kMenuCount; ++i) {
+        const float left = menuItemX(i);
         const float top = menuItemY(i) - 3;
-        if (x >= kMenuLeft + 4 && x < kMenuLeft + kMenuWidth - 4 && y >= top && y < top + kItemHeight) {
+        if (x >= left && x < left + kColumnWidth && y >= top && y < top + kItemHeight) {
             return i;
         }
     }
@@ -1135,6 +1202,22 @@ void chooseMusic(App& app, mentat::MusicChoice choice) {
     writeOptions(app);
 }
 
+void chooseLook(App& app, mentat::ScreenLook look) {
+    app.options.look = look;
+    writeOptions(app);
+}
+
+void switchTallPixels(App& app) {
+    app.options.tallPixels = !app.options.tallPixels;
+    writeOptions(app);
+    setPictureShape(app);
+    // A window of its own size is made the new shape; a maximised or full
+    // screen one keeps its size and shows the picture in it.
+    if ((SDL_GetWindowFlags(app.window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)) == 0) {
+        fitWindow(app.window, static_cast<int>(pictureHeight(app)));
+    }
+}
+
 void chooseMenuItem(App& app, int item) {
     if (item < 0 || item >= kMenuCount) {
         return;
@@ -1143,6 +1226,12 @@ void chooseMenuItem(App& app, int item) {
     switch (kMenuItems[item].kind) {
     case MenuKind::Music:
         chooseMusic(app, kMenuItems[item].music);
+        break;
+    case MenuKind::Look:
+        chooseLook(app, kMenuItems[item].look);
+        break;
+    case MenuKind::TallPixels:
+        switchTallPixels(app);
         break;
     case MenuKind::Files:
         if (inGame(app)) {
@@ -1157,8 +1246,47 @@ void chooseMenuItem(App& app, int item) {
     }
 }
 
+// Up or down within the column.
 void moveMenu(App& app, int by) {
-    app.menuItem = (app.menuItem + by + kMenuCount) % kMenuCount;
+    const MenuItem& now = kMenuItems[app.menuItem];
+    int best = -1;
+    int wrap = -1;
+    for (int i = 0; i < kMenuCount; ++i) {
+        const MenuItem& item = kMenuItems[i];
+        if (item.column != now.column || i == app.menuItem) {
+            continue;
+        }
+        const int step = (item.row - now.row) * by; // > 0: the way it moves
+        if (step > 0 && (best < 0 || step < (kMenuItems[best].row - now.row) * by)) {
+            best = i;
+        }
+        // Past the end, round to the far end of the column.
+        if (step < 0 && (wrap < 0 || step < (kMenuItems[wrap].row - now.row) * by)) {
+            wrap = i;
+        }
+    }
+    if (best >= 0) {
+        app.menuItem = best;
+    } else if (wrap >= 0) {
+        app.menuItem = wrap;
+    }
+}
+
+// To the other column, at the nearest row.
+void moveMenuAcross(App& app) {
+    const MenuItem& now = kMenuItems[app.menuItem];
+    int best = -1;
+    for (int i = 0; i < kMenuCount; ++i) {
+        if (kMenuItems[i].column == now.column) {
+            continue;
+        }
+        if (best < 0 || std::abs(kMenuItems[i].row - now.row) < std::abs(kMenuItems[best].row - now.row)) {
+            best = i;
+        }
+    }
+    if (best >= 0) {
+        app.menuItem = best;
+    }
 }
 
 // The events while the menu is open; returns false for the ones it leaves
@@ -1180,6 +1308,12 @@ bool menuEvent(App& app, SDL_Event& event) {
         case SDLK_DOWN:
         case SDLK_S:
             moveMenu(app, 1);
+            break;
+        case SDLK_LEFT:
+        case SDLK_RIGHT:
+        case SDLK_A:
+        case SDLK_D:
+            moveMenuAcross(app);
             break;
         case SDLK_RETURN:
         case SDLK_KP_ENTER:
@@ -1218,6 +1352,10 @@ bool menuEvent(App& app, SDL_Event& event) {
             return true;
         case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
             moveMenu(app, 1);
+            return true;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+            moveMenuAcross(app);
             return true;
         default:
             break;
@@ -1259,30 +1397,41 @@ void drawMenu(App& app) {
     SDL_RenderRect(r, &box);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
 
-    const float left = kMenuLeft + 10;
-    SDL_RenderDebugText(r, left, kMenuTop + 10, "Mentat options");
+    SDL_RenderDebugText(r, kMenuLeft + 10, kMenuTop + 8, "Mentat options");
     SDL_SetRenderDrawColor(r, 0xA0, 0x98, 0x88, 255);
-    SDL_RenderDebugText(r, left, kMenuTop + 28, "Music");
+    SDL_RenderDebugText(r, kMenuLeft + 10, kMenuTop + 24, "Music");
+    SDL_RenderDebugText(r, kMenuLeft + 10 + kColumnWidth, kMenuTop + 24, "Screen");
     for (int i = 0; i < kMenuCount; ++i) {
         const MenuItem& item = kMenuItems[i];
+        const float x = menuItemX(i);
         const float y = menuItemY(i);
         if (i == app.menuItem) {
             SDL_SetRenderDrawColor(r, 0x50, 0x3C, 0x20, 255);
-            const SDL_FRect bar{kMenuLeft + 4, y - 3, kMenuWidth - 8, kItemHeight};
+            const SDL_FRect bar{x, y - 3, kColumnWidth, kItemHeight};
             SDL_RenderFillRect(r, &bar);
         }
         std::string text;
-        if (item.kind == MenuKind::Music) {
+        switch (item.kind) {
+        case MenuKind::Music:
             text = std::string(item.music == app.options.music ? "(*) " : "( ) ") + item.label;
-        } else {
+            break;
+        case MenuKind::Look:
+            text = std::string(item.look == app.options.look ? "(*) " : "( ) ") + item.label;
+            break;
+        case MenuKind::TallPixels:
+            text = std::string(app.options.tallPixels ? "[x] " : "[ ] ") + item.label;
+            break;
+        case MenuKind::Files:
+        case MenuKind::Back:
             text = item.label;
+            break;
         }
         SDL_SetRenderDrawColor(r, 0xF0, 0xE6, 0xD2, 255);
-        SDL_RenderDebugText(r, left, y, text.c_str());
+        SDL_RenderDebugText(r, x + 6, y, text.c_str());
     }
     if (!app.menuNote.empty()) {
         SDL_SetRenderDrawColor(r, 0xF0, 0x90, 0x70, 255);
-        writeText(r, menuItemY(kMenuCount - 1) + 14, app.menuNote, left,
+        writeText(r, menuItemY(kMenuCount - 1) + 16, app.menuNote, kMenuLeft + 10,
                   static_cast<std::size_t>((kMenuWidth - 20) / SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE));
     }
 }
@@ -1294,21 +1443,19 @@ SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
         return SDL_APP_FAILURE;
     }
     const std::string title(mentat::kProjectName);
-    const int scale = scaleToFit(usableBounds(SDL_GetPrimaryDisplay()));
-    if (!SDL_CreateWindowAndRenderer(title.c_str(), kScreenW * scale, kScreenH * scale, SDL_WINDOW_RESIZABLE,
+    readOptions(*app); // before the window, which takes the picture's shape
+    const int pictureH = static_cast<int>(pictureHeight(*app));
+    const int scale = scaleToFit(usableBounds(SDL_GetPrimaryDisplay()), pictureH);
+    if (!SDL_CreateWindowAndRenderer(title.c_str(), kScreenW * scale, pictureH * scale, SDL_WINDOW_RESIZABLE,
                                      &app->window, &app->renderer)) {
         SDL_Log("cannot open a window: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
-    fitWindow(app->window);
-    SDL_SetRenderLogicalPresentation(app->renderer, kScreenW, kScreenH, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    fitWindow(app->window, pictureH);
+    setPictureShape(*app);
     SDL_SetRenderVSync(app->renderer, 1);
-    app->texture =
-        SDL_CreateTexture(app->renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, kScreenW, kScreenH);
-    SDL_SetTextureScaleMode(app->texture, SDL_SCALEMODE_NEAREST);
     openAudio(*app);
     readPadButtons(*app);
-    readOptions(*app);
 
     app->argc = argc;
     app->argv = argv;
@@ -1358,7 +1505,7 @@ SDL_AppResult SDL_AppEvent(void* state, SDL_Event* event) {
     }
     if (event->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || event->type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED ||
         event->type == SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED) {
-        keepOnScreen(app->window);
+        keepOnScreen(app->window, static_cast<int>(pictureHeight(*app)));
         return SDL_APP_CONTINUE;
     }
     if (app->game == nullptr) {

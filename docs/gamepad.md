@@ -28,7 +28,7 @@ same pointer, so everything works the same way.
   buttons (B and Y) the right mouse button; both are held for as long as
   they are pressed. Back does nothing, so Mentat never closes by accident
   (EXIT GAME on the mixer panel ends it). Start opens Mentat's own
-  options (the music to play); there the direction pad moves, A chooses
+  options (the music and the picture's look); there the direction pad moves, A chooses
   and B or Start closes. Every other button acts as a key press, which
   skips a video or a pause.
 - The gamepad takes over the pointer when it moves it or clicks, starting
