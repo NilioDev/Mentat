@@ -186,6 +186,42 @@ MTT_TEST("talk: Leto's first lines in a new game, then the talk ends") {
     MTT_CHECK(Talk::characterOf(0x92F2) == 0 && Talk::characterOf(0x92F7) == 1 && Talk::characterOf(0x9300) == -1);
 }
 
+MTT_TEST("talk: with balloons the text goes in a box beside the face, the ornament stays") {
+    auto archive = test::openGameData();
+    auto program = test::openProgram();
+    if (!archive || !program) {
+        MTT_SKIP("no game files in gamedata/");
+    }
+    Platform p;
+    Game g(p, *archive, *program, DisplayTables{}, nullptr);
+    World w(*program);
+    Panel panel(g);
+    FakeHost host;
+    Talk talk(g, w, panel, host);
+    talk.subtitles = Talk::Subtitles::Balloons;
+    talk.runEvents();
+    talk.runEvents();
+    g.places().enter(w.room(), w.place());
+    g.display().targetBack();
+    g.places().present = w.present();
+    w.findPresent();
+    g.places().drawView();
+    talk.start(0, 186, 53);
+    MTT_CHECK(talk.active() && talk.phrase() == 1 && talk.subtitleShown());
+    MTT_CHECK(host.closed == 0);
+    // Every size of Leto's balloon covers (250, 60) and none reaches row
+    // 110: right of the face the bottom of the picture is left as it was.
+    Display& d = g.display();
+    MTT_CHECK(d.back().at(250, 60) != d.saved().at(250, 60));
+    bool bottomKept = true;
+    for (int x = 0; x < 320; ++x) {
+        for (int y = 110; y < 152; ++y) {
+            bottomKept = bottomKept && (d.back().at(x, y) == d.saved().at(x, y) || x < 160);
+        }
+    }
+    MTT_CHECK(bottomKept);
+}
+
 MTT_TEST("talk: Leto stops Paul going for a door before they have talked") {
     auto archive = test::openGameData();
     auto program = test::openProgram();

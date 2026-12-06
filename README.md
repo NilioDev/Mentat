@@ -106,7 +106,8 @@ In the palace, the middle of the arrows shows a plan of its rooms and who
 is in them. The "Mixer Panel" sets the volume and balance of the voices and
 the music (and of the music while someone speaks), tests a voice, switches
 the language (American, English, French, German, Italian, Spanish or
-Fremen) and the subtitles, turns the music off, or plays it as a CD would,
+Fremen) and how lines are shown (subtitles under the picture, the voice with
+the words in a balloon beside the face, or the voice alone), turns the music off, or plays it as a CD would,
 in order or shuffled. Mentat's own options (F2, or Start on a gamepad)
 choose which of the CD's arrangements of the music plays: AdLib, AdLib
 Gold (the default), Roland MT-32, or the Mega CD version's own music. The

@@ -241,6 +241,41 @@ drawn again over that part before it goes to the screen.
 The next page or line first puts the clean background back over the
 scene, draws the face again whole and shows it.
 
+## Balloons
+
+When lines are shown in balloons (the second choice of the Mixer Panel's
+second list, also used for a line with no recording when no subtitles are
+chosen), the ornament stays open and the text goes in a box beside the
+face instead, while the voice speaks.
+
+- The box's left column comes from the byte table at data offset `0x22A8`,
+  one byte per face (Leto's is 96).
+- Its top, width and height come from one of three sizes at `0x2224`, 8
+  bytes each (a left column that the table above replaces, then top,
+  width, height): (14, 192, 72), (16, 200, 86) and (8, 208, 97). The box
+  ends at column 320 at most.
+- The text area inside it leaves 40 columns on the left, 16 on the right,
+  16 rows at the top and 16 at the bottom.
+- The sizes are tried smallest first. The first where the lines, 10 rows
+  each, plus the top and bottom margins come to less than the height
+  holds the text; unless it is the largest, the game's random generator
+  (masked to 1) then picks it on 0 or the next larger size on 1, laid out
+  again in that width. When not even the largest holds it, it is used
+  with no top and bottom margins.
+- The box is filled with sprite `0x1C` of the panel's picture file
+  (resource 0), its corner at the box's corner, repeated across and down;
+  where the sprite is see-through, the picture under its first copy shows
+  in every copy.
+- The text is laid out and stretched as subtitles are (large font, byte 6
+  for the small one), drawn in colour `0xF0` with no edge, from the text
+  area's left column, centred in its height (rounded down, never above
+  its top).
+- The face is drawn over the box: where the two overlap, the face is in
+  front, also when its animation changes a part of it.
+
+The next page or line puts the clean background back first, as with
+subtitles.
+
 ## Voices
 
 The original speaks the lines when it has digital sound; with English or
