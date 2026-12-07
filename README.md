@@ -114,7 +114,12 @@ MT-32 is emulated (with Munt) and needs your own MT-32 ROM files (the control
 ROM and the PCM ROM); none come with Mentat. The Mega CD music is played by
 the Mega CD's own sound program on an emulated Mega Drive sound chip, and
 needs your own image of the Mega CD disc. Add either as described under
-[Add your game](#add-your-game). Reach the Harkonnens' throne room and the story ends as the
+[Add your game](#add-your-game). The same options choose how the picture
+looks: sharp pixels (the default, evenly sized at any window size), soft
+pixels, smooth edges (stair steps on slopes rounded off), scanlines, or a
+CRT monitor (scanlines, the colour mask and a soft glow); and "4:3 screen"
+makes the pixels a little taller, so the picture has the shape it had on
+the monitors of its day. Reach the Harkonnens' throne room and the story ends as the
 original's does: the last scene, "THE END" and the cast, after which the
 game starts again from its opening.
 
@@ -222,7 +227,7 @@ every button and action.
 | After the game ends | "RESTART GAME", "LOAD GAME" or "EXIT GAME"; " WHAT ? " says it again | | |
 | Save or load a game | On the globe, or in the mirror of Paul's room ("LOOK AT MIRROR"), "SAVE GAME" or "LOAD GAME", then a log; "Cancel" goes back | | |
 | Change volumes, language, subtitles or music | Click "Mixer Panel"; drag a slider or turn a knob, click a language or a way to show lines, "Done" closes | | |
-| Choose the music (AdLib, AdLib Gold, MT-32 or Mega CD) | F2 opens Mentat's options; click a line | F2, arrows, Enter; Esc closes | Start, direction pad, A; B or Start closes |
+| Choose the music (AdLib, AdLib Gold, MT-32 or Mega CD) or the picture's look (sharp, soft, smooth edges, scanlines, CRT, 4:3) | F2 opens Mentat's options; click a line | F2, arrows, Enter; Esc closes | Start, direction pad, A; B or Start closes |
 | Full screen or a window | The window opens as large as fits on your screen | F11 or Alt+Enter | |
 | Close Mentat | Window's close button, or "EXIT GAME" on the Mixer Panel | | "EXIT GAME" on the Mixer Panel |
 

@@ -17,6 +17,14 @@ constexpr std::array<std::pair<std::string_view, MusicChoice>, 4> kMusic{{
     {"megacd", MusicChoice::MegaCd},
 }};
 
+constexpr std::array<std::pair<std::string_view, ScreenLook>, 5> kLooks{{
+    {"sharp", ScreenLook::Sharp},
+    {"soft", ScreenLook::Soft},
+    {"smooth-edges", ScreenLook::SmoothEdges},
+    {"scanlines", ScreenLook::Scanlines},
+    {"crt", ScreenLook::Crt},
+}};
+
 // Lower case, without spaces or tabs.
 std::string plain(std::string_view text) {
     std::string out;
@@ -37,6 +45,15 @@ std::string_view musicWord(MusicChoice choice) {
         }
     }
     return "adlib-gold";
+}
+
+std::string_view lookWord(ScreenLook look) {
+    for (const auto& [word, l] : kLooks) {
+        if (l == look) {
+            return word;
+        }
+    }
+    return "sharp";
 }
 
 Options Options::read(std::string_view text) {
@@ -61,6 +78,18 @@ Options Options::read(std::string_view text) {
                     options.music = c;
                 }
             }
+        } else if (name == "screen") {
+            for (const auto& [word, l] : kLooks) {
+                if (value == word) {
+                    options.look = l;
+                }
+            }
+        } else if (name == "pixels") {
+            if (value == "tall" || value == "4:3") {
+                options.tallPixels = true;
+            } else if (value == "square") {
+                options.tallPixels = false;
+            }
         }
     }
     return options;
@@ -68,7 +97,7 @@ Options Options::read(std::string_view text) {
 
 std::string Options::write() const {
     return "# Mentat's options (F2, or Start on a gamepad, opens them)\nmusic = " + std::string(musicWord(music)) +
-           "\n";
+           "\nscreen = " + std::string(lookWord(look)) + "\npixels = " + (tallPixels ? "tall" : "square") + "\n";
 }
 
 } // namespace mentat
