@@ -55,3 +55,8 @@ puts them on a GitHub release. Start it by pushing a tag `vX.Y.Z` that
 matches `VERSION` in `CMakeLists.txt`, or by hand from the Actions tab. The
 packages hold only Mentat itself, never files from the original game. The
 icon in `packaging/linux` is our own drawing.
+
+CI (`.github/workflows/ci.yml`) also makes the AppImage on every push to
+`main` and every pull request, with the same script, and keeps it as the
+`Mentat-Linux-AppImage` artifact of that run. GitHub hands artifacts out as a
+zip (signed-in users only), so unpack it and make the `.AppImage` executable.
