@@ -200,6 +200,9 @@ void Talker::drawFrame(std::vector<PortraitPiece> frame, bool toScreen) {
     }
     Display& d = game_.display();
     d.copyRect(d.saved(), d.back(), dirty);
+    if (underlay) {
+        underlay(dirty);
+    }
     shownPieces_ = std::move(frame);
     drawPieces(shownPieces_, dirty, false);
     if (overlay) {

@@ -55,6 +55,8 @@ public:
     // Called after a frame is drawn on the back buffer, before it is copied
     // to the screen, with the rectangle that changed; for what lies over
     // the face, such as subtitles.
+    // Drawn under the face's pieces where a frame changes the picture.
+    std::function<void(const ClipRect&)> underlay;
     std::function<void(const ClipRect&)> overlay;
     // Called once when the voice has said its recording to the end; not
     // when it is stopped. Cleared before it is called.

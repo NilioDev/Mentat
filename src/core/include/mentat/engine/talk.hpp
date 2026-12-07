@@ -20,6 +20,8 @@
 
 namespace mentat {
 
+class Talker;
+
 class Game;
 class Panel;
 class World;
@@ -48,7 +50,7 @@ public:
     // How the lines reach the player, as the original's mixer panel offers.
     enum class Subtitles {
         Below = 0,    // the text at the bottom of the picture, no voice
-        Balloons = 1, // the voice and the text (shown below for now)
+        Balloons = 1, // the voice and the text in a box beside the face
         None = 2,     // the voice only
     };
 
@@ -202,10 +204,12 @@ public:
     std::string label() const { return label_.shown ? label_.text : std::string(); }
 
 private:
+    // The text over the picture: subtitles below it, or a balloon beside
+    // the face. Row 0 of `pixels` is the area's top row on the screen.
     struct Subtitle {
-        Surface pixels{320, 72};
-        int rows = 0; // drawn rows from the top of `pixels`
-        int top = 0;  // where they go on the screen
+        Surface pixels{320, 152};
+        ClipRect area;       // where it goes on the screen
+        bool opaque = false; // a balloon hides what lies under it
         bool shown = false;
     };
 
@@ -224,6 +228,9 @@ private:
     void showLabel();
     void drawLabel();
     void overFace(const ClipRect& dirty);
+    void underFace(const ClipRect& dirty);
+    void hookFace(Talker& talker);
+    void unhookFace(Talker& talker);
     void forgetLabel();
     void speak();
     void recording(int& who, int& number, int& variant);
@@ -232,6 +239,7 @@ private:
     void drawSubtitle(const ClipRect* clip);
     void showScene();
     void layoutSubtitle(const std::string& text);
+    void layoutBalloon(const std::string& text);
     void setMenu();
     void setMenuFor(int number);
     int face_ = -1;

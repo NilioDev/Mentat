@@ -11,6 +11,7 @@
 #include "mentat/engine/talker.hpp"
 #include "mentat/engine/text_box.hpp"
 #include "mentat/engine/world.hpp"
+#include "mentat/gfx/sprite.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -93,6 +94,22 @@ constexpr std::uint8_t kOutlineColour = 0xF0;
 constexpr std::uint8_t kVisionOutline = 0x08;   // while a message is shown
 constexpr std::size_t kMessageAbout = 0xEA;
 constexpr int kSceneBottom = 152;
+
+// Balloons beside the face. The left column for each face, then three
+// sizes as (left, top, width, height), the left replaced by the face's.
+constexpr std::size_t kBalloonLefts = 0x22A8;
+constexpr int kBalloonFaces = 18;
+constexpr std::size_t kBalloonSizes = 0x2224;
+constexpr int kBalloonSizeCount = 3;
+constexpr int kBalloonMarginLeft = 40;
+constexpr int kBalloonMarginRight = 16;
+constexpr int kBalloonMarginTop = 16;
+constexpr int kBalloonMarginBottom = 16;
+constexpr int kBalloonSheet = 0;
+constexpr std::uint16_t kBalloonSprite = 0x1C;
+constexpr std::uint8_t kBalloonColour = 0xF0;
+constexpr int kBalloonLineHeight = 10;
+constexpr int kSubtitleRows = 72; // at most this many rows of subtitles
 
 // The background: the room enlarged four times around the character.
 constexpr int kTalkZoom = 6;
@@ -289,7 +306,7 @@ void Talk::begin(int c, int x, int y, int face, int variant) {
     host_.showPointer(false);
     Talker& talker = game_.talker();
     talker.halt();
-    talker.overlay = [this](const ClipRect& dirty) { overFace(dirty); };
+    hookFace(talker);
     subtitle_.shown = false;
     drawBackground(x, y);
     talker.show(face_, 0, faceVariant_, game_.textWords);
@@ -480,8 +497,12 @@ void Talk::afterLine(std::size_t at) {
         speak();
     } else if (character_ >= 0 && character_ < kNoFaceFrom) {
         Talker& talker = game_.talker();
+        // A balloon goes under the face, subtitles over it.
+        if (subtitle_.shown && subtitle_.opaque) {
+            drawSubtitle(nullptr);
+        }
         talker.restart(words_);
-        if (subtitle_.shown) {
+        if (subtitle_.shown && !subtitle_.opaque) {
             drawSubtitle(nullptr);
         }
         showScene();
@@ -693,9 +714,29 @@ void Talk::drawLabel() {
     }
 }
 
+void Talk::hookFace(Talker& talker) {
+    talker.overlay = [this](const ClipRect& dirty) { overFace(dirty); };
+    talker.underlay = [this](const ClipRect& dirty) { underFace(dirty); };
+}
+
+void Talk::unhookFace(Talker& talker) {
+    talker.overlay = nullptr;
+    talker.underlay = nullptr;
+}
+
+// A balloon lies under the face: the face is drawn over it.
+void Talk::underFace(const ClipRect& dirty) {
+    const ClipRect& s = subtitle_.area;
+    if (subtitle_.shown && subtitle_.opaque && dirty.left < s.right && dirty.right > s.left && dirty.top < s.bottom &&
+        dirty.bottom > s.top) {
+        drawSubtitle(&dirty);
+    }
+}
+
 // What lies over the face, drawn again where a frame of it changed.
 void Talk::overFace(const ClipRect& dirty) {
-    if (subtitle_.shown && dirty.bottom > subtitle_.top) {
+    const ClipRect& s = subtitle_.area;
+    if (subtitle_.shown && !subtitle_.opaque && dirty.left < s.right && dirty.right > s.left && dirty.top < s.bottom && dirty.bottom > s.top) {
         drawSubtitle(&dirty);
     }
     if (label_.shown && dirty.left < label_.area.right && dirty.right > label_.area.left &&
@@ -753,7 +794,7 @@ bool Talk::remark(int c) {
     host_.showPointer(false);
     Talker& talker = game_.talker();
     talker.halt();
-    talker.overlay = [this](const ClipRect& dirty) { overFace(dirty); };
+    hookFace(talker);
     subtitle_.shown = false;
     drawBackground(-1, -1);
     talker.show(c, 0, 0, game_.textWords);
@@ -785,7 +826,7 @@ bool Talk::vision(int c, int face, int variant) {
     host_.showPointer(false);
     Talker& talker = game_.talker();
     talker.halt();
-    talker.overlay = [this](const ClipRect& dirty) { overFace(dirty); };
+    hookFace(talker);
     subtitle_.shown = false;
     drawBackground(-1, -1);
     talker.show(face, 0, variant, game_.textWords);
@@ -812,7 +853,7 @@ void Talk::sceneFace(int c, int face, int variant) {
     endRemark();
     Talker& talker = game_.talker();
     talker.halt();
-    talker.overlay = nullptr;
+    unhookFace(talker);
     subtitle_.shown = false;
     drawBackground(-1, -1);
     talker.show(face < 0 ? c : face, 0, variant, game_.textWords);
@@ -829,7 +870,7 @@ bool Talk::sceneLine(int c, int x, int y, int face, int variant) {
     host_.showPointer(false);
     Talker& talker = game_.talker();
     talker.halt();
-    talker.overlay = [this](const ClipRect& dirty) { overFace(dirty); };
+    hookFace(talker);
     subtitle_.shown = false;
     drawBackground(x, y);
     talker.show(face < 0 ? c : face, 0, variant, game_.textWords);
@@ -912,7 +953,7 @@ bool Talk::news(int c, int x, int y) {
     host_.showPointer(false);
     Talker& talker = game_.talker();
     talker.halt();
-    talker.overlay = [this](const ClipRect& dirty) { overFace(dirty); };
+    hookFace(talker);
     subtitle_.shown = false;
     drawBackground(x, y);
     talker.show(c, 0, 0, game_.textWords);
@@ -956,7 +997,7 @@ void Talk::endRemark() {
     sceneLine_ = false;
     Talker& talker = game_.talker();
     talker.halt();
-    talker.overlay = nullptr;
+    unhookFace(talker);
     subtitle_.shown = false;
     pages_.clear();
     character_ = -1;
@@ -1138,7 +1179,7 @@ void Talk::end() {
     }
     Talker& talker = game_.talker();
     talker.halt();
-    talker.overlay = nullptr;
+    unhookFace(talker);
     subtitle_.shown = false;
     pages_.clear();
     character_ = -1;
@@ -1152,7 +1193,7 @@ void Talk::startBox(int c, int face, int variant, const Box& box) {
     remark_ = false;
     Talker& talker = game_.talker();
     talker.halt();
-    talker.overlay = nullptr;
+    unhookFace(talker);
     subtitle_.shown = false;
     talker.showInBox(face, variant, game_.textWords, box.face, box.focusX, box.focusY);
     topic_ = c * Dialogue::kListsPerCharacter;
@@ -1460,6 +1501,11 @@ void Talk::showPage(const std::string& page) {
     if (mode_ == Subtitles::None) {
         return;
     }
+    if (mode_ == Subtitles::Balloons && character_ >= 0 && character_ < kNoFaceFrom && face_ >= 0 &&
+        face_ < kBalloonFaces) {
+        layoutBalloon(page);
+        return;
+    }
     layoutSubtitle(page);
 }
 
@@ -1481,7 +1527,7 @@ void Talk::layoutSubtitle(const std::string& text) {
         return;
     }
     const int rows = std::min(drawTextLines(px, *large_, text, lines, kSubtitleLeft, kSubtitleTop, kSubtitleColour, &*small_),
-                              px.height() - 1);
+                              kSubtitleRows - 1);
     // Every pixel of the text gets a dark edge where it touches nothing.
     std::uint8_t* data = px.data();
     const std::size_t end = static_cast<std::size_t>(rows) * 320;
@@ -1502,9 +1548,89 @@ void Talk::layoutSubtitle(const std::string& text) {
         edge(p - 320);
         edge(p + 320);
     }
-    subtitle_.rows = rows;
-    subtitle_.top = kSubtitleBottom - rows;
+    subtitle_.area = ClipRect{0, kSubtitleBottom - rows, 320, kSubtitleBottom};
+    subtitle_.opaque = false;
     subtitle_.shown = true;
+}
+
+// A balloon: the smallest of three sizes that holds the text, or now and
+// then the next larger one, filled with the panel's parchment pattern,
+// the text centred in its height.
+void Talk::layoutBalloon(const std::string& text) {
+    if (!large_) {
+        const auto bytes = game_.resources().load(game_.fontFile());
+        large_ = Font::parse(bytes, Font::Size::Large);
+        small_ = Font::parse(bytes, Font::Size::Small);
+    }
+    const ProgramFile& program = game_.resources().program();
+    const auto size = [&](int n, int field) {
+        return static_cast<int>(program.dataU16(kBalloonSizes + 8 * static_cast<std::size_t>(n) + 2 * static_cast<std::size_t>(field)));
+    };
+    int top = kBalloonMarginTop;
+    int bottom = kBalloonMarginBottom;
+    std::vector<TextLine> lines;
+    int chosen = kBalloonSizeCount - 1;
+    bool fits = false;
+    for (int n = 0; n < kBalloonSizeCount; ++n) {
+        lines = layoutText(*large_, text, size(n, 2) - kBalloonMarginLeft - kBalloonMarginRight, &*small_);
+        if (static_cast<int>(lines.size()) * kBalloonLineHeight + top + bottom < size(n, 3)) {
+            chosen = n;
+            fits = true;
+            break;
+        }
+    }
+    if (!fits) {
+        // Even the largest is too small: the text uses its whole height.
+        top = 0;
+        bottom = 0;
+    } else if (chosen < kBalloonSizeCount - 1 && game_.random(1) != 0) {
+        ++chosen;
+        lines = layoutText(*large_, text, size(chosen, 2) - kBalloonMarginLeft - kBalloonMarginRight, &*small_);
+    }
+    words_ = 0;
+    for (const TextLine& l : lines) {
+        words_ += l.words;
+    }
+    const int left = program.dataU8(kBalloonLefts + static_cast<std::size_t>(face_));
+    const int y = size(chosen, 1);
+    const ClipRect area{left, y, std::min(left + size(chosen, 2), 320), std::min(y + size(chosen, 3), kSceneBottom)};
+
+    // The pattern starts at the balloon's corner and repeats; where it is
+    // see-through, the picture under its first copy shows in every copy.
+    Surface& px = subtitle_.pixels;
+    const Surface& back = game_.display().back();
+    const int previous = game_.sheetResource();
+    game_.selectSheet(kBalloonSheet);
+    const SpritePixels tile = decodeSprite(game_.sheet().sprite(kBalloonSprite));
+    if (previous >= 0) {
+        game_.selectSheet(previous);
+    }
+    const int tileWidth = std::max(1, tile.drawnWidth);
+    const int tileHeight = std::max(1, tile.height);
+    for (int ty = area.top; ty < area.bottom; ++ty) {
+        for (int tx = area.left; tx < area.right; ++tx) {
+            const int sx = (tx - area.left) % tileWidth;
+            const int sy = (ty - area.top) % tileHeight;
+            const std::size_t at = static_cast<std::size_t>(sy) * static_cast<std::size_t>(tile.width) + static_cast<std::size_t>(sx);
+            const std::uint8_t c = tile.opaque.at(at) != 0 ? tile.pixels.at(at) : back.at(area.left + sx, area.top + sy);
+            px.set(tx, ty - area.top, c);
+        }
+    }
+    const int room = area.bottom - area.top - top - bottom - static_cast<int>(lines.size()) * kBalloonLineHeight;
+    Surface glyphs{320, kSceneBottom};
+    glyphs.fill(0);
+    drawTextLines(glyphs, *large_, text, lines, area.left + kBalloonMarginLeft, std::max(room, 0) / 2 + top,
+                  kBalloonColour, &*small_);
+    for (int ty = 0; ty < area.bottom - area.top; ++ty) {
+        for (int tx = area.left; tx < area.right; ++tx) {
+            if (glyphs.at(tx, ty) != 0) {
+                px.set(tx, ty, glyphs.at(tx, ty));
+            }
+        }
+    }
+    subtitle_.area = area;
+    subtitle_.opaque = true;
+    subtitle_.shown = !lines.empty();
 }
 
 // The subtitle goes on the back buffer (only within `clip` when given),
@@ -1515,7 +1641,7 @@ void Talk::drawSubtitle(const ClipRect* clip) {
     }
     Display& d = game_.display();
     Surface& back = d.back();
-    ClipRect area{0, subtitle_.top, 320, subtitle_.top + subtitle_.rows};
+    ClipRect area = subtitle_.area;
     if (clip != nullptr) {
         area.left = std::max(area.left, clip->left);
         area.top = std::max(area.top, clip->top);
@@ -1524,8 +1650,8 @@ void Talk::drawSubtitle(const ClipRect* clip) {
     }
     for (int y = area.top; y < area.bottom; ++y) {
         for (int x = area.left; x < area.right; ++x) {
-            const std::uint8_t c = subtitle_.pixels.at(x, y - subtitle_.top);
-            if (c != 0) {
+            const std::uint8_t c = subtitle_.pixels.at(x, y - subtitle_.area.top);
+            if (c != 0 || subtitle_.opaque) {
                 back.set(x, y, c);
             }
         }
